@@ -1,6 +1,7 @@
 package com.vcam.utils
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.os.IBinder
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
@@ -144,11 +145,22 @@ object VcplaxEngine {
             return@withContext try {
                 val result = svc.start(mediaPath, autoRotate = false, loop = loop)
                 Log.d(TAG, "start() returned: $result")
-                // Clear any default range limit so the full video plays.
-                // vcplax defaults to a 20-second playback window unless
-                // setRange(0, 0) is called explicitly (0 = start, 0 = full length).
-                try { svc.setRange(0L, 0L) } catch (e: Exception) {
-                    Log.w(TAG, "setRange failed: ${e.message}")
+                // Calculate the actual video duration in microseconds and pass it
+                // as the end position. vcplax interprets endUs=0 literally as
+                // "stop at time 0", NOT as "play to end" — passing 0 causes the
+                // engine to loop a zero-length segment (the <1 second bug).
+                val durationUs = try {
+                    MediaMetadataRetriever().use { r ->
+                        r.setDataSource(mediaPath)
+                        r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toLongOrNull()
+                            ?.times(1000L) ?: 0L
+                    }
+                } catch (e: Exception) { 0L }
+                if (durationUs > 0L) {
+                    try { svc.setRange(0L, durationUs) } catch (e: Exception) {
+                        Log.w(TAG, "setRange failed: ${e.message}")
+                    }
                 }
                 // Explicitly set loop mode via dedicated transaction — some
                 // vcplax builds ignore the loop flag in start() and require
